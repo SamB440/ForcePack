@@ -38,6 +38,18 @@ public class ForcePackCommand {
         sender.sendMessage(Component.text("ForcePack by SamB440. Type /vforcepack help for help.", NamedTextColor.GREEN));
     }
 
+    @CommandDescription("Displays available ForcePack commands")
+    @Command("vforcepack|velocityforcepack help")
+    public void onHelp(CommandSource sender) {
+        sender.sendMessage(Component.text("ForcePack commands:", NamedTextColor.GREEN));
+        sender.sendMessage(Component.text("/vforcepack help - Displays available commands", NamedTextColor.GREEN));
+
+        if (sender.hasPermission(Permissions.RELOAD)) {
+            sender.sendMessage(Component.text("/vforcepack reload [send] - Reloads the plugin config and resource packs", NamedTextColor.GREEN));
+            sender.sendMessage(Component.text("/vforcepack update <hash> [--url <url>] [--target <target>] - Updates the resource pack hash and optionally its URL and target", NamedTextColor.GREEN));
+        }
+    }
+
     @CommandDescription("Reloads the plugin config along with the resource pack")
     @Permission(Permissions.RELOAD)
     @Command("vforcepack|velocityforcepack reload [send]")
