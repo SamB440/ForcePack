@@ -16,6 +16,7 @@ dependencies {
     implementation(project(":webserver", "shadow"))
 
     compileOnly("com.velocitypowered:velocity-api:3.4.0-SNAPSHOT")
+    testImplementation("com.velocitypowered:velocity-api:3.4.0-SNAPSHOT")
     annotationProcessor("com.velocitypowered:velocity-api:3.4.0-SNAPSHOT")
     compileOnly("com.electronwill.night-config:toml:3.8.0")
 
