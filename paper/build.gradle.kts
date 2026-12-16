@@ -71,6 +71,9 @@ tasks {
             // META-INF/services (e.g. GsonDataComponentValueConverterProvider),
             // which mergeServiceFiles still declares -> ServiceConfigurationError
             exclude(dependency("net.kyori:.*:.*"))
+            // packetevents-api bundles its own copy of GsonDataComponentValueConverterProvider,
+            // so minimizing it strips that class despite the net.kyori exclusion above
+            exclude(dependency("com.github.retrooper:packetevents-api:.*"))
         }
         mergeServiceFiles()
         relocate("io.leangen.geantyref", "forcepack.libs.geantyref")
