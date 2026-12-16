@@ -15,7 +15,7 @@ repositories {
     }
     maven {
         name = "grimacSnapshots"
-        url = uri("https://repo.grim.ac/snapshots")
+        url = uri("https://maven.grim.ac/public/snapshots")
         content {
             includeGroup("com.github.retrooper")
             includeGroup("ac.grim.grimac")
@@ -55,7 +55,7 @@ dependencies {
     }
     implementation("net.kyori:adventure-text-minimessage:4.25.0")
     implementation("org.bstats:bstats-bukkit:3.0.2")
-    implementation("com.github.retrooper:packetevents-spigot:2.14.1+b1f9403-SNAPSHOT")
+    implementation("com.github.retrooper:packetevents-spigot:2.15.2+42e37c7-SNAPSHOT")
 }
 
 tasks {
