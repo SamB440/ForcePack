@@ -27,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -177,9 +178,9 @@ public final class PackHandler {
     }
 
     /**
-     * Counts how many of {@code wanted}, from the start, the client already has applied in exactly that order at the bottom
-     * of its server pack stack. Those packs can stay where they are; every pack after them has to be (re)sent, in order,
-     * so that it ends up above them.
+     * Counts how many of {@code wanted} (in send order, bottom of the stack first), from the start, the client already has
+     * applied in exactly that order at the bottom of its server pack stack. Those packs can stay where they are; every pack
+     * after them has to be (re)sent, in order, so that it ends up above them.
      * <p>
      * Velocity's applied packs are unordered, so the client's stack order comes from {@link #sentOrder}. An applied pack
      * we have no record of sending is treated as out of place.
@@ -285,8 +286,8 @@ public final class PackHandler {
             final int maxSize = ClientVersion.getMaxSizeForVersion(protocol);
             final boolean forceSend = plugin.getConfig().getBoolean("force-invalid-size", false);
 
-            // The packs this server should have, in configured order (the client puts the last one on top)
-            final List<ResourcePack> wanted = resourcePacks.stream().filter(pack -> {
+            // The packs this server should have, in configured order
+            final List<ResourcePack> configured = resourcePacks.stream().filter(pack -> {
                 if (!forceSend && pack.getSize() > maxSize) {
                     plugin.log(String.format("Not sending pack %s to %s because of excessive size for version %d (%dMB, %dMB).", pack.getUUID().toString(), player.getUsername(), protocol, pack.getSize(), maxSize));
                     return false;
@@ -295,13 +296,18 @@ public final class PackHandler {
                 return true;
             }).toList();
 
+            // The first configured pack goes at the top of the player's resource pack list. The client puts the last pack
+            // it receives on top, so the packs are sent in reverse: wanted is in send order, bottom of the stack first.
+            final List<ResourcePack> wanted = new ArrayList<>(configured);
+            Collections.reverse(wanted);
+
             if (player.getAppliedResourcePacks().isEmpty()) {
                 plugin.log("Player %s doesn't have any applied resource packs!", player.getUsername());
             }
 
             // Packs already applied in the right order at the bottom of the client's stack can stay. Everything after the
             // first missing or out-of-place pack is (re)sent in order, otherwise newly sent packs would end up above packs
-            // configured after them (e.g. moving from a server with [B] to one with [A, B] would leave A on top of B).
+            // that belong above them (e.g. moving from a server with [A] to one with [A, B] would put B on top of A).
             final int inPlace = forceApply ? 0 : countPacksInPlace(player, wanted); // force = all packs are sent
             for (ResourcePack pack : wanted.subList(0, inPlace)) {
                 plugin.log("Not applying already applied pack '" + pack.getUUID().toString() + "' to player " + player.getUsername() + ".");

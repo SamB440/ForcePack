@@ -278,7 +278,7 @@ public class ResourcePackListener implements Listener {
 
         if (toSend.isEmpty()) return;
 
-        // One task for all packs, so they reach the client in config order (see PaperResourcePack#sendInOrder)
+        // One task for all packs, so the first configured pack ends up on top (see PaperResourcePack#sendInOrder)
         plugin.getScheduler().executeOnMain(() -> this.runSetPackTask(player, toSend, version));
     }
 

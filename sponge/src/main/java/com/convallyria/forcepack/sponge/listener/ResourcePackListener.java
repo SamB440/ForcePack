@@ -322,7 +322,7 @@ public class ResourcePackListener {
 
         if (toSend.isEmpty()) return;
 
-        // One task for all packs, so they reach the client in config order (see SpongeResourcePack#sendInOrder)
+        // One task for all packs, so the first configured pack ends up on top (see SpongeResourcePack#sendInOrder)
         plugin.getScheduler().executeOnMain(() -> this.runSetPackTask(player, toSend, version));
     }
 
