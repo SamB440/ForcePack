@@ -5,6 +5,7 @@ import com.convallyria.forcepack.api.resourcepack.ResourcePack;
 import com.convallyria.forcepack.api.utils.GeyserUtil;
 import com.convallyria.forcepack.paper.ForcePackPaper;
 import com.convallyria.forcepack.paper.event.ForcePackReloadEvent;
+import com.convallyria.forcepack.paper.resourcepack.PaperResourcePack;
 import com.convallyria.forcepack.paper.translation.Translations;
 import com.convallyria.forcepack.paper.util.ProtocolUtil;
 import com.github.retrooper.packetevents.PacketEvents;
@@ -61,7 +62,7 @@ public class ForcePackCommand {
                 if (ProtocolUtil.getProtocolVersion(player.getUniqueId()) >= 765) { // 1.20.3+
                     ProtocolUtil.sendPacketBypassingVia(player.getUniqueId(), new WrapperPlayServerResourcePackRemove((UUID) null));
                 }
-                resourcePacks.forEach(pack -> pack.setResourcePack(player.getUniqueId()));
+                PaperResourcePack.sendInOrder(plugin, player.getUniqueId(), resourcePacks);
             }
         }
 

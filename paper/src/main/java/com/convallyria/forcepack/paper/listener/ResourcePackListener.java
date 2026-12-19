@@ -10,6 +10,7 @@ import com.convallyria.forcepack.paper.ForcePackPaper;
 import com.convallyria.forcepack.paper.event.ForcePackReloadEvent;
 import com.convallyria.forcepack.paper.event.MultiVersionResourcePackStatusEvent;
 import com.convallyria.forcepack.paper.player.ForcePackPaperPlayer;
+import com.convallyria.forcepack.paper.resourcepack.PaperResourcePack;
 import com.convallyria.forcepack.paper.translation.Translations;
 import com.convallyria.forcepack.paper.util.GameProfile;
 import com.convallyria.forcepack.paper.util.ProtocolUtil;
@@ -29,6 +30,8 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerResourcePackStatusEvent;
 
 import java.lang.reflect.Constructor;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -259,18 +262,24 @@ public class ResourcePackListener implements Listener {
 
         plugin.addToWaiting(uuid, packs);
 
+        final int version = ProtocolUtil.getProtocolVersion(uuid);
+        final int maxSize = ClientVersion.getMaxSizeForVersion(version);
+        final boolean forceSend = getConfig().getBoolean("Server.force-invalid-size");
+        final List<ResourcePack> toSend = new ArrayList<>(packs.size());
         for (ResourcePack pack : packs) {
             plugin.log("Sending pack " + pack.getUUID() + " to player " + player.getName());
-            final int version = ProtocolUtil.getProtocolVersion(uuid);
-            final int maxSize = ClientVersion.getMaxSizeForVersion(version);
-            final boolean forceSend = getConfig().getBoolean("Server.force-invalid-size");
             if (!forceSend && pack.getSize() > maxSize) {
                 if (plugin.debug()) plugin.getLogger().info(String.format("Not sending pack to %s because of excessive size for version %d (%dMB, %dMB).", player.getName(), version, pack.getSize(), maxSize));
                 continue;
             }
 
-            plugin.getScheduler().executeOnMain(() -> this.runSetPackTask(player, pack, version));
+            toSend.add(pack);
         }
+
+        if (toSend.isEmpty()) return;
+
+        // One task for all packs, so they reach the client in config order (see PaperResourcePack#sendInOrder)
+        plugin.getScheduler().executeOnMain(() -> this.runSetPackTask(player, toSend, version));
     }
 
     @EventHandler
@@ -281,13 +290,13 @@ public class ResourcePackListener implements Listener {
         }
     }
 
-    private void runSetPackTask(Player player, ResourcePack pack, int version) {
+    private void runSetPackTask(Player player, List<ResourcePack> packs, int version) {
         final UUID uuid = player.getUniqueId();
         AtomicReference<PlatformScheduler.ForcePackTask> task = new AtomicReference<>();
         Runnable packTask = () -> {
             if (plugin.isWaiting(uuid)) {
-                plugin.log("Sent resource pack to player");
-                pack.setResourcePack(uuid);
+                plugin.log("Sent resource pack(s) to player");
+                PaperResourcePack.sendInOrder(plugin, uuid, packs);
             }
 
             boolean sendTitle = plugin.getConfig().getBoolean("send-loading-title");

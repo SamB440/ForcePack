@@ -35,13 +35,19 @@ public final class VelocityResourcePack extends ResourcePack {
     public void setResourcePack(UUID uuid) {
         final int delay = velocityPlugin.getConfig().getInt("delay-pack-sending-by");
         if (delay > 0) {
-            velocityPlugin.getScheduler().executeDelayed(() -> runSetResourcePack(uuid), delay);
+            velocityPlugin.getScheduler().executeDelayed(() -> sendNow(uuid), delay);
         } else {
-            runSetResourcePack(uuid);
+            sendNow(uuid);
         }
     }
 
-    private void runSetResourcePack(UUID uuid) {
+    /**
+     * Sends this pack immediately, ignoring {@code delay-pack-sending-by}.
+     * <p>
+     * Use this when sending several packs in sequence: the client stacks packs in the order it receives them,
+     * so each pack must not be put on its own scheduler task (Velocity runs tasks concurrently on a thread pool).
+     */
+    public void sendNow(UUID uuid) {
         final Player player = velocityPlugin.getServer().getPlayer(uuid).orElse(null);
         if (player == null) return;
 
