@@ -46,10 +46,12 @@ public final class VelocityResourcePack extends ResourcePack {
      * <p>
      * Use this when sending several packs in sequence: the client stacks packs in the order it receives them,
      * so each pack must not be put on its own scheduler task (Velocity runs tasks concurrently on a thread pool).
+     *
+     * @return whether the pack was sent; false if the player is offline or the global pack excludes their server
      */
-    public void sendNow(UUID uuid) {
+    public boolean sendNow(UUID uuid) {
         final Player player = velocityPlugin.getServer().getPlayer(uuid).orElse(null);
-        if (player == null) return;
+        if (player == null) return false;
 
         ResourcePackInfo.Builder infoBuilder = velocityPlugin.getServer()
                 .createResourcePackBuilder(getURL())
@@ -64,7 +66,7 @@ public final class VelocityResourcePack extends ResourcePack {
             final Optional<ServerConnection> currentServer = player.getCurrentServer()
                     .or(() -> velocityPlugin.getPackHandler().getConfigurationPhaseServer(player));
             if (currentServer.isPresent()) {
-                if (excluded.contains(currentServer.get().getServerInfo().getName())) return;
+                if (excluded.contains(currentServer.get().getServerInfo().getName())) return false;
             } else {
                 velocityPlugin.log("Unable to check global resource pack exclusion list as player is not in a server!?");
             }
@@ -91,5 +93,6 @@ public final class VelocityResourcePack extends ResourcePack {
         } else {
             velocityPlugin.log("Sending resource pack to %s", player.getUsername());
         }
+        return true;
     }
 }
