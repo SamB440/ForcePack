@@ -11,7 +11,9 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.Sponge;
 import org.spongepowered.api.entity.living.player.server.ServerPlayer;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -34,18 +36,20 @@ public final class SpongeResourcePack extends ResourcePack {
     }
 
     /**
-     * Sends {@code packs} to the player in iteration order, applying {@code delay-pack-sending-by} once for the whole batch.
+     * Sends {@code packs}, given in configured order, so that the first ends up at the top of the player's resource pack
+     * list and the last at the bottom, applying {@code delay-pack-sending-by} once for the whole batch.
      * <p>
      * The client stacks server packs in the order it receives them (the last one received ends up on top), so the packs are
-     * sent one after another from a single task. Scheduling a task per pack would leave the order up to how the scheduler
-     * orders tasks due on the same tick, which isn't guaranteed.
+     * sent last to first, one after another from a single task. Scheduling a task per pack would leave the order up to how
+     * the scheduler orders tasks due on the same tick, which isn't guaranteed.
      */
     public static void sendInOrder(ForcePackSponge plugin, UUID uuid, Collection<ResourcePack> packs) {
         if (packs.isEmpty()) return;
 
-        final List<ResourcePack> ordered = List.copyOf(packs);
+        final List<ResourcePack> sendOrder = new ArrayList<>(packs);
+        Collections.reverse(sendOrder);
         final Runnable send = () -> {
-            for (ResourcePack pack : ordered) {
+            for (ResourcePack pack : sendOrder) {
                 if (pack instanceof SpongeResourcePack) {
                     ((SpongeResourcePack) pack).sendNow(uuid);
                 } else {

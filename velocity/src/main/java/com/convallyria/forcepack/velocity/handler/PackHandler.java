@@ -24,7 +24,11 @@ import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -42,6 +46,14 @@ public final class PackHandler {
     private final ForcePackVelocity plugin;
     private final Map<UUID, ForcePackPlayer> waiting;
     private final Map<UUID, Set<PendingResourcePackSend>> pendingTasks;
+    /**
+     * For each player, the IDs of the packs we have pushed to them, in the order we pushed them (oldest first).
+     * <p>
+     * The client stacks server packs in the order it receives them, with a re-pushed pack moving to the top, so this is the
+     * order of the client's pack stack. Velocity only exposes the applied packs as an unordered collection, so we have to
+     * track it ourselves. Packs in here aren't necessarily applied (they may have failed or been declined); check that separately.
+     */
+    private final Map<UUID, List<UUID>> sentOrder;
 
     private final Map<UUID, CompletableFuture<Void>> configurationPhaseCompletions;
     private final Map<UUID, ServerConnection> configurationPhaseServers;
@@ -51,6 +63,7 @@ public final class PackHandler {
         this.plugin = plugin;
         this.waiting = new ConcurrentHashMap<>();
         this.pendingTasks = new ConcurrentHashMap<>();
+        this.sentOrder = new ConcurrentHashMap<>();
         this.configurationPhaseCompletions = new ConcurrentHashMap<>();
         this.configurationPhaseServers = new ConcurrentHashMap<>();
         this.configurationPhaseHandled = ConcurrentHashMap.newKeySet();
@@ -143,7 +156,77 @@ public final class PackHandler {
         if (pending != null) {
             pending.forEach(send -> send.getTask().cancel());
         }
+        sentOrder.remove(event.getPlayer().getUniqueId());
         configurationPhaseHandled.remove(event.getPlayer().getUniqueId());
+    }
+
+    private void recordSent(Player player, UUID packId) {
+        sentOrder.compute(player.getUniqueId(), (u, order) -> {
+            final List<UUID> updated = order == null ? new ArrayList<>() : new ArrayList<>(order);
+            updated.remove(packId); // A re-pushed pack moves to the top of the client's stack
+            updated.add(packId);
+            return List.copyOf(updated);
+        });
+    }
+
+    private void recordRemoved(Player player, UUID packId) {
+        sentOrder.computeIfPresent(player.getUniqueId(), (u, order) -> {
+            final List<UUID> updated = new ArrayList<>(order);
+            updated.remove(packId);
+            return updated.isEmpty() ? null : List.copyOf(updated);
+        });
+    }
+
+    /**
+     * Counts how many of {@code wanted} (in send order, bottom of the stack first), from the start, the client already has
+     * applied in exactly that order at the bottom of its server pack stack. Those packs can stay where they are; every pack
+     * after them has to be (re)sent, in order, so that it ends up above them.
+     * <p>
+     * Velocity's applied packs are unordered, so the client's stack order comes from {@link #sentOrder}. An applied pack
+     * we have no record of sending is treated as out of place.
+     */
+    private int countPacksInPlace(Player player, List<ResourcePack> wanted) {
+        final Collection<ResourcePackInfo> applied = player.getAppliedResourcePacks();
+        if (player.getProtocolVersion().getProtocol() < ProtocolVersion.MINECRAFT_1_20_3.getProtocol()) {
+            // Only one pack can be applied, so there is no order to keep
+            int count = 0;
+            while (count < wanted.size() && isApplied(applied, wanted.get(count))) count++;
+            return count;
+        }
+
+        final Map<UUID, ResourcePack> wantedById = new HashMap<>();
+        for (ResourcePack pack : wanted) {
+            wantedById.put(pack.getUUID(), pack);
+        }
+
+        // The wanted packs the client has applied, from the bottom of its stack up
+        final List<UUID> clientStack = new ArrayList<>();
+        for (UUID id : sentOrder.getOrDefault(player.getUniqueId(), List.of())) {
+            final ResourcePack pack = wantedById.get(id);
+            if (pack != null && isApplied(applied, pack)) {
+                clientStack.add(id);
+            }
+        }
+
+        int count = 0;
+        while (count < wanted.size() && count < clientStack.size() && clientStack.get(count).equals(wanted.get(count).getUUID())) {
+            count++;
+        }
+        return count;
+    }
+
+    private static boolean isApplied(Collection<ResourcePackInfo> applied, ResourcePack pack) {
+        for (ResourcePackInfo info : applied) {
+            if (Arrays.equals(info.getHash(), pack.getHashSum())) return true;
+        }
+        return false;
+    }
+
+    private static boolean isApplied(Collection<ResourcePackInfo> applied, List<ResourcePack> anyOf) {
+        for (ResourcePack pack : anyOf) {
+            if (isApplied(applied, pack)) return true;
+        }
+        return false;
     }
 
     private void removeFromWaiting(Player player, boolean resumeConfigurationPhase) {
@@ -196,31 +279,15 @@ public final class PackHandler {
                 player.getAppliedResourcePacks().stream().filter(pack -> forceApply || resourcePacks.stream().noneMatch(pack2 -> pack2.getUUID().equals(pack.getId()))).forEach(toRemove -> {
                     plugin.log("Removing resource pack %s from %s", toRemove.getId(), player.getUsername());
                     player.removeResourcePacks(toRemove.getId());
+                    recordRemoved(player, toRemove.getId());
                 });
             }
 
             final int maxSize = ClientVersion.getMaxSizeForVersion(protocol);
             final boolean forceSend = plugin.getConfig().getBoolean("force-invalid-size", false);
 
-            // Get all packs that need to be applied, keeping their configured order
-            final List<ResourcePack> toApply = resourcePacks.stream().filter(pack -> {
-                if (forceApply) return true; // force = all packs are sent
-
-                // Check if they already have this ResourcePack applied.
-                for (ResourcePackInfo applied : player.getAppliedResourcePacks()) {
-                    plugin.log("Checking applied pack %s on %s", applied.getId().toString(), player.getUsername());
-                    if (Arrays.equals(applied.getHash(), pack.getHashSum())) {
-                        plugin.log("Not applying already applied pack '" + pack.getUUID().toString() + "' to player " + player.getUsername() + ".");
-                        server.sendPluginMessage(FORCEPACK_STATUS_IDENTIFIER, (pack.getUUID().toString() + ";SUCCESSFULLY_LOADED;true").getBytes(StandardCharsets.UTF_8));
-                        plugin.log("Sent player '%s' plugin message downstream to '%s' for status '%s'", player.getUsername(), serverInfo.getName(), ResourcePackStatus.SUCCESSFULLY_LOADED.name());
-                        return false;
-                    }
-                }
-
-                if (player.getAppliedResourcePacks().isEmpty()) {
-                    plugin.log("Player %s doesn't have any applied resource packs!", player.getUsername());
-                }
-
+            // The packs this server should have, in configured order
+            final List<ResourcePack> configured = resourcePacks.stream().filter(pack -> {
                 if (!forceSend && pack.getSize() > maxSize) {
                     plugin.log(String.format("Not sending pack %s to %s because of excessive size for version %d (%dMB, %dMB).", pack.getUUID().toString(), player.getUsername(), protocol, pack.getSize(), maxSize));
                     return false;
@@ -229,6 +296,26 @@ public final class PackHandler {
                 return true;
             }).toList();
 
+            // The first configured pack goes at the top of the player's resource pack list. The client puts the last pack
+            // it receives on top, so the packs are sent in reverse: wanted is in send order, bottom of the stack first.
+            final List<ResourcePack> wanted = new ArrayList<>(configured);
+            Collections.reverse(wanted);
+
+            if (player.getAppliedResourcePacks().isEmpty()) {
+                plugin.log("Player %s doesn't have any applied resource packs!", player.getUsername());
+            }
+
+            // Packs already applied in the right order at the bottom of the client's stack can stay. Everything after the
+            // first missing or out-of-place pack is (re)sent in order, otherwise newly sent packs would end up above packs
+            // that belong above them (e.g. moving from a server with [A] to one with [A, B] would put B on top of A).
+            final int inPlace = forceApply ? 0 : countPacksInPlace(player, wanted); // force = all packs are sent
+            for (ResourcePack pack : wanted.subList(0, inPlace)) {
+                plugin.log("Not applying already applied pack '" + pack.getUUID().toString() + "' to player " + player.getUsername() + ".");
+                server.sendPluginMessage(FORCEPACK_STATUS_IDENTIFIER, (pack.getUUID().toString() + ";SUCCESSFULLY_LOADED;true").getBytes(StandardCharsets.UTF_8));
+                plugin.log("Sent player '%s' plugin message downstream to '%s' for status '%s'", player.getUsername(), serverInfo.getName(), ResourcePackStatus.SUCCESSFULLY_LOADED.name());
+            }
+
+            final List<ResourcePack> toApply = wanted.subList(inPlace, wanted.size());
             if (!toApply.isEmpty()) {
                 this.runSetPackTask(player, toApply, protocol);
             }
@@ -236,6 +323,7 @@ public final class PackHandler {
             // 1.20.3+ allows us to simply clear all their applied resource packs!
             if (protocol >= ProtocolVersion.MINECRAFT_1_20_3.getProtocol()) {
                 player.clearResourcePacks();
+                sentOrder.remove(player.getUniqueId());
                 plugin.log("Removing all resource packs from %s", player.getUsername());
                 return;
             }
@@ -283,17 +371,15 @@ public final class PackHandler {
         // delay-pack-sending-by is applied here, once for the whole batch, rather than per pack in
         // VelocityResourcePack#setResourcePack, so that it can't reorder the packs either.
         final long extraDelayMs = Math.max(0, plugin.getConfig().getInt("delay-pack-sending-by")) * 50L;
-        final boolean update = plugin.getConfig().getBoolean("update-gui", true);
+        // Prevent escaping out for clients on <= 1.12 by re-sending the pack until it is applied
+        final boolean repeat = plugin.getConfig().getBoolean("update-gui", true) && protocol <= 340;
         AtomicReference<ScheduledTask> task = new AtomicReference<>();
         AtomicReference<PendingResourcePackSend> pendingSend = new AtomicReference<>();
         final Scheduler.TaskBuilder builder = plugin.getServer().getScheduler().buildTask(plugin, () -> {
-            for (ResourcePackInfo appliedResourcePack : player.getAppliedResourcePacks()) {
-                // Check whether the pack they have applied now is one we're looking for.
-                for (ResourcePack resourcePack : resourcePacks) {
-                    if (Arrays.equals(appliedResourcePack.getHash(), resourcePack.getHashSum())) {
-                        if (task.get() != null) task.get().cancel();
-                    }
-                }
+            // Stop re-sending once the pack has been applied. Only for the repeating task: on 1.20.3+ the batch can
+            // deliberately contain applied packs that are being re-sent to put them back in order.
+            if (repeat && isApplied(player.getAppliedResourcePacks(), resourcePacks)) {
+                if (task.get() != null) task.get().cancel();
             }
 
             final Set<PendingResourcePackSend> pendingSends = pendingTasks.get(player.getUniqueId());
@@ -304,19 +390,33 @@ public final class PackHandler {
             }
 
             pendingSends.remove(pendingSend.get());
+            if (protocol >= ProtocolVersion.MINECRAFT_1_20_3.getProtocol()) {
+                // Some of these packs may already be on the client, just in the wrong place in its stack, or still be
+                // pending from a previous server. Remove them first so that they are pushed again now, in order, and land
+                // on top. Velocity would otherwise refuse an applied pack, or hold a pending one back until the client
+                // answers the earlier push. Removing a pack the client doesn't have does nothing. The client keeps
+                // downloaded packs cached by hash, so a re-sent pack isn't downloaded again.
+                for (ResourcePack resourcePack : resourcePacks) {
+                    player.removeResourcePacks(resourcePack.getUUID());
+                }
+            }
+
             for (ResourcePack resourcePack : resourcePacks) {
                 plugin.log("Applying resource pack " + resourcePack.getUUID().toString() + " to " + player.getUsername() + ".");
                 try {
-                    ((VelocityResourcePack) resourcePack).sendNow(player.getUniqueId());
+                    if (((VelocityResourcePack) resourcePack).sendNow(player.getUniqueId())) {
+                        recordSent(player, resourcePack.getUUID());
+                    }
                 } catch (IllegalStateException e) {
-                    // Velocity throws if a pack with this hash is already applied (e.g. it finished applying from an
-                    // earlier, cancelled send during the delay). Don't let that stop the remaining packs being sent.
+                    // Velocity throws if a pack with this hash is already applied. On 1.20.3+ the packs were removed
+                    // above, so this is mostly the <= 1.12 repeating send after the pack was applied. Either way, don't
+                    // let it stop the remaining packs being sent.
                     plugin.log("Not sending resource pack %s to %s: %s", resourcePack.getUUID().toString(), player.getUsername(), e.getMessage());
                 }
             }
         }).delay(1000L + extraDelayMs, TimeUnit.MILLISECONDS);
 
-        if (update && protocol <= 340) { // Prevent escaping out for clients on <= 1.12
+        if (repeat) {
             final long speed = plugin.getConfig().getLong("update-gui-speed", 1000);
             builder.repeat(speed, TimeUnit.MILLISECONDS);
         }
