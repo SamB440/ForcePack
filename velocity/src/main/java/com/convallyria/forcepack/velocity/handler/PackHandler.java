@@ -154,7 +154,7 @@ public final class PackHandler {
         removeFromWaiting(event.getPlayer(), false);
         final Set<PendingResourcePackSend> pending = pendingTasks.remove(event.getPlayer().getUniqueId());
         if (pending != null) {
-            pending.forEach(send -> send.getTask().cancel());
+            pending.forEach(send -> send.task().cancel());
         }
         sentOrder.remove(event.getPlayer().getUniqueId());
         configurationPhaseHandled.remove(event.getPlayer().getUniqueId());
@@ -252,8 +252,8 @@ public final class PackHandler {
         final Set<PendingResourcePackSend> pending = pendingTasks.remove(player.getUniqueId());
         if (pending != null) {
             for (PendingResourcePackSend pendingResourcePackSend : pending) {
-                pendingResourcePackSend.getTask().cancel();
-                for (ResourcePack resourcePack : pendingResourcePackSend.getResourcePacks()) {
+                pendingResourcePackSend.task().cancel();
+                for (ResourcePack resourcePack : pendingResourcePackSend.resourcePacks()) {
                     processWaitingResourcePack(player, resourcePack.getUUID());
                     plugin.log("Cancelled a pending resource pack send due to server switch for " + player.getUsername() + ", " + resourcePack);
                 }
@@ -440,23 +440,8 @@ public final class PackHandler {
         plugin.log("Added pending resource pack(s) to " + player.getUsername() + ": " + resourcePacks);
     }
 
-    private static class PendingResourcePackSend {
+    private record PendingResourcePackSend(ScheduledTask task, List<ResourcePack> resourcePacks) {
 
-        private final ScheduledTask task;
-        private final List<ResourcePack> resourcePacks;
-
-        public PendingResourcePackSend(ScheduledTask task, List<ResourcePack> resourcePacks) {
-            this.task = task;
-            this.resourcePacks = resourcePacks;
-        }
-
-        public ScheduledTask getTask() {
-            return task;
-        }
-
-        public List<ResourcePack> getResourcePacks() {
-            return resourcePacks;
-        }
     }
 
     public Optional<ForcePackPlayer> getForcePackPlayer(Player player) {

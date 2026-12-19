@@ -166,8 +166,7 @@ public class ForcePackVelocity implements ForcePackPlatform {
 
         if (!getConfig().getBoolean("disable-commands-until-loaded", false)) return;
         eventManager.register(this, CommandExecuteEvent.class, event -> {
-            if (event.getCommandSource() instanceof Player) {
-                Player player = (Player) event.getCommandSource();
+            if (event.getCommandSource() instanceof Player player) {
                 final String command = event.getCommand();
                 if (getConfig().getStringList("exclude-commands").contains(command)) return;
                 if (packHandler.isWaiting(player)) {
@@ -555,7 +554,7 @@ public class ForcePackVelocity implements ForcePackPlatform {
             boolean matches = pack.getServer().equals(serverName) || (serverName.equals(GLOBAL_SERVER_NAME) && pack.getServer().contains(GLOBAL_SERVER_NAME));
             if (!matches) log("Filtering out %s: %s != %s", pack.getUUID().toString(), pack.getServer(), serverName);
             return matches;
-        }).collect(Collectors.toList())) {
+        }).toList()) {
             final Optional<ResourcePackVersion> version = resourcePack.getVersion();
             log("Trying resource pack %s (%s)", resourcePack.getURL(), version.map(resourcePackVersion -> resourcePackVersion.min() + "-" + resourcePackVersion.max()).orElse("none"));
 
