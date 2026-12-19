@@ -5,6 +5,7 @@ import com.convallyria.forcepack.api.resourcepack.ResourcePack;
 import com.convallyria.forcepack.sponge.ForcePackSponge;
 import com.convallyria.forcepack.sponge.event.ForcePackReloadEvent;
 import com.convallyria.forcepack.sponge.player.ForcePackSpongePlayer;
+import com.convallyria.forcepack.sponge.resourcepack.SpongeResourcePack;
 import com.convallyria.forcepack.sponge.util.ProtocolUtil;
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerResourcePackRemove;
@@ -65,7 +66,7 @@ public class ForcePackCommand {
                 if (ProtocolUtil.getProtocolVersion(player.uniqueId()) >= 765) { // 1.20.3+
                     ProtocolUtil.sendPacketBypassingVia(player.uniqueId(), new WrapperPlayServerResourcePackRemove((UUID) null));
                 }
-                resourcePacks.forEach(pack -> pack.setResourcePack(player.uniqueId()));
+                SpongeResourcePack.sendInOrder(plugin, player.uniqueId(), resourcePacks);
             }
         }
 

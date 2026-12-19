@@ -11,6 +11,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.Sponge;
 import org.spongepowered.api.entity.living.player.server.ServerPlayer;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 
 public final class SpongeResourcePack extends ResourcePack {
@@ -28,15 +30,42 @@ public final class SpongeResourcePack extends ResourcePack {
 
     @Override
     public void setResourcePack(UUID uuid) {
-        final int delay = spongePlugin.getConfig().node("delay-pack-sending-by").getInt(0);
+        sendInOrder(spongePlugin, uuid, List.of(this));
+    }
+
+    /**
+     * Sends {@code packs} to the player in iteration order, applying {@code delay-pack-sending-by} once for the whole batch.
+     * <p>
+     * The client stacks server packs in the order it receives them (the last one received ends up on top), so the packs are
+     * sent one after another from a single task. Scheduling a task per pack would leave the order up to how the scheduler
+     * orders tasks due on the same tick, which isn't guaranteed.
+     */
+    public static void sendInOrder(ForcePackSponge plugin, UUID uuid, Collection<ResourcePack> packs) {
+        if (packs.isEmpty()) return;
+
+        final List<ResourcePack> ordered = List.copyOf(packs);
+        final Runnable send = () -> {
+            for (ResourcePack pack : ordered) {
+                if (pack instanceof SpongeResourcePack) {
+                    ((SpongeResourcePack) pack).sendNow(uuid);
+                } else {
+                    pack.setResourcePack(uuid);
+                }
+            }
+        };
+
+        final int delay = plugin.getConfig().node("delay-pack-sending-by").getInt(0);
         if (delay > 0) {
-            plugin.getScheduler().executeDelayed(() -> runSetResourcePack(uuid), delay);
+            plugin.getScheduler().executeDelayed(send, delay);
         } else {
-            runSetResourcePack(uuid);
+            send.run();
         }
     }
 
-    private void runSetResourcePack(UUID uuid) {
+    /**
+     * Sends this pack immediately, ignoring {@code delay-pack-sending-by}.
+     */
+    public void sendNow(UUID uuid) {
         final ServerPlayer player = Sponge.server().player(uuid).orElse(null);
         if (player == null) return; // Either the player disconnected or this is an NPC
 

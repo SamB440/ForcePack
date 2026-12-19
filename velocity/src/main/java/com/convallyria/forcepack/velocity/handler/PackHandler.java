@@ -8,6 +8,7 @@ import com.convallyria.forcepack.api.utils.GeyserUtil;
 import com.convallyria.forcepack.velocity.ForcePackVelocity;
 import com.convallyria.forcepack.velocity.config.VelocityConfig;
 import com.convallyria.forcepack.velocity.player.ForcePackVelocityPlayer;
+import com.convallyria.forcepack.velocity.resourcepack.VelocityResourcePack;
 import com.velocitypowered.api.event.EventTask;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.network.ProtocolVersion;
@@ -169,8 +170,10 @@ public final class PackHandler {
         if (pending != null) {
             for (PendingResourcePackSend pendingResourcePackSend : pending) {
                 pendingResourcePackSend.getTask().cancel();
-                processWaitingResourcePack(player, pendingResourcePackSend.getResourcePack().getUUID());
-                plugin.log("Cancelled a pending resource pack send due to server switch for " + player.getUsername() + ", " + pendingResourcePackSend.getResourcePack());
+                for (ResourcePack resourcePack : pendingResourcePackSend.getResourcePacks()) {
+                    processWaitingResourcePack(player, resourcePack.getUUID());
+                    plugin.log("Cancelled a pending resource pack send due to server switch for " + player.getUsername() + ", " + resourcePack);
+                }
             }
         }
 
@@ -199,8 +202,8 @@ public final class PackHandler {
             final int maxSize = ClientVersion.getMaxSizeForVersion(protocol);
             final boolean forceSend = plugin.getConfig().getBoolean("force-invalid-size", false);
 
-            // Get all packs that need to be applied
-            resourcePacks.stream().filter(pack -> {
+            // Get all packs that need to be applied, keeping their configured order
+            final List<ResourcePack> toApply = resourcePacks.stream().filter(pack -> {
                 if (forceApply) return true; // force = all packs are sent
 
                 // Check if they already have this ResourcePack applied.
@@ -224,7 +227,11 @@ public final class PackHandler {
                 }
 
                 return true;
-            }).forEach(toApply -> this.runSetPackTask(player, toApply, protocol));
+            }).toList();
+
+            if (!toApply.isEmpty()) {
+                this.runSetPackTask(player, toApply, protocol);
+            }
         }, () -> {
             // 1.20.3+ allows us to simply clear all their applied resource packs!
             if (protocol >= ProtocolVersion.MINECRAFT_1_20_3.getProtocol()) {
@@ -263,17 +270,29 @@ public final class PackHandler {
         });
     }
 
-    private void runSetPackTask(Player player, ResourcePack resourcePack, int protocol) {
+    /**
+     * Sends all {@code resourcePacks} to the player in list order, from a single scheduled task.
+     * <p>
+     * The client stacks server packs in the order it receives them (the last one received ends up on top).
+     * Velocity's scheduler runs each task on its own thread from a pool, so scheduling one task per pack
+     * makes the send order, and therefore the pack order on the client, a race between threads.
+     */
+    private void runSetPackTask(Player player, List<ResourcePack> resourcePacks, int protocol) {
         // There is a bug in velocity when connecting to another server, where the prompt screen
         // will be forcefully closed by the server if we don't delay it for a second.
+        // delay-pack-sending-by is applied here, once for the whole batch, rather than per pack in
+        // VelocityResourcePack#setResourcePack, so that it can't reorder the packs either.
+        final long extraDelayMs = Math.max(0, plugin.getConfig().getInt("delay-pack-sending-by")) * 50L;
         final boolean update = plugin.getConfig().getBoolean("update-gui", true);
         AtomicReference<ScheduledTask> task = new AtomicReference<>();
         AtomicReference<PendingResourcePackSend> pendingSend = new AtomicReference<>();
         final Scheduler.TaskBuilder builder = plugin.getServer().getScheduler().buildTask(plugin, () -> {
             for (ResourcePackInfo appliedResourcePack : player.getAppliedResourcePacks()) {
-                // Check the pack they have applied now is the one we're looking for.
-                if (Arrays.equals(appliedResourcePack.getHash(), resourcePack.getHashSum())) {
-                    if (task.get() != null) task.get().cancel();
+                // Check whether the pack they have applied now is one we're looking for.
+                for (ResourcePack resourcePack : resourcePacks) {
+                    if (Arrays.equals(appliedResourcePack.getHash(), resourcePack.getHashSum())) {
+                        if (task.get() != null) task.get().cancel();
+                    }
                 }
             }
 
@@ -284,19 +303,30 @@ public final class PackHandler {
                 return;
             }
 
-            plugin.log("Applying resource pack " + resourcePack.getUUID().toString() + " to " + player.getUsername() + ".");
             pendingSends.remove(pendingSend.get());
-            resourcePack.setResourcePack(player.getUniqueId());
-        }).delay(1L, TimeUnit.SECONDS);
+            for (ResourcePack resourcePack : resourcePacks) {
+                plugin.log("Applying resource pack " + resourcePack.getUUID().toString() + " to " + player.getUsername() + ".");
+                try {
+                    ((VelocityResourcePack) resourcePack).sendNow(player.getUniqueId());
+                } catch (IllegalStateException e) {
+                    // Velocity throws if a pack with this hash is already applied (e.g. it finished applying from an
+                    // earlier, cancelled send during the delay). Don't let that stop the remaining packs being sent.
+                    plugin.log("Not sending resource pack %s to %s: %s", resourcePack.getUUID().toString(), player.getUsername(), e.getMessage());
+                }
+            }
+        }).delay(1000L + extraDelayMs, TimeUnit.MILLISECONDS);
 
         if (update && protocol <= 340) { // Prevent escaping out for clients on <= 1.12
             final long speed = plugin.getConfig().getLong("update-gui-speed", 1000);
             builder.repeat(speed, TimeUnit.MILLISECONDS);
         }
 
-        addToWaiting(player, resourcePack);
+        for (ResourcePack resourcePack : resourcePacks) {
+            addToWaiting(player, resourcePack);
+        }
+
         final ScheduledTask scheduledTask = builder.schedule();
-        final PendingResourcePackSend pendingResourcePackSend = new PendingResourcePackSend(scheduledTask, resourcePack);
+        final PendingResourcePackSend pendingResourcePackSend = new PendingResourcePackSend(scheduledTask, resourcePacks);
         pendingSend.set(pendingResourcePackSend);
         pendingTasks.compute(player.getUniqueId(), (u, pending) -> {
             if (pending == null) {
@@ -307,25 +337,25 @@ public final class PackHandler {
             return pending;
         });
         task.set(scheduledTask);
-        plugin.log("Added pending resource pack to " + player.getUsername() + ": " + resourcePack);
+        plugin.log("Added pending resource pack(s) to " + player.getUsername() + ": " + resourcePacks);
     }
 
     private static class PendingResourcePackSend {
 
         private final ScheduledTask task;
-        private final ResourcePack resourcePack;
+        private final List<ResourcePack> resourcePacks;
 
-        public PendingResourcePackSend(ScheduledTask task, ResourcePack resourcePack) {
+        public PendingResourcePackSend(ScheduledTask task, List<ResourcePack> resourcePacks) {
             this.task = task;
-            this.resourcePack = resourcePack;
+            this.resourcePacks = resourcePacks;
         }
 
         public ScheduledTask getTask() {
             return task;
         }
 
-        public ResourcePack getResourcePack() {
-            return resourcePack;
+        public List<ResourcePack> getResourcePacks() {
+            return resourcePacks;
         }
     }
 

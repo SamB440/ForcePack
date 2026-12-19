@@ -9,6 +9,7 @@ import com.convallyria.forcepack.sponge.ForcePackSponge;
 import com.convallyria.forcepack.sponge.event.ForcePackReloadEvent;
 import com.convallyria.forcepack.sponge.event.MultiVersionResourcePackStatusEvent;
 import com.convallyria.forcepack.sponge.player.ForcePackSpongePlayer;
+import com.convallyria.forcepack.sponge.resourcepack.SpongeResourcePack;
 import com.convallyria.forcepack.sponge.util.ProtocolUtil;
 import net.kyori.adventure.resource.ResourcePackInfo;
 import net.kyori.adventure.resource.ResourcePackStatus;
@@ -31,6 +32,7 @@ import org.spongepowered.configurate.serialize.SerializationException;
 import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -304,18 +306,24 @@ public class ResourcePackListener {
 
         // Send resource packs.
         // TODO: Support configuration phase for Sponge-only setup.
+        final int version = ProtocolUtil.getProtocolVersion(player.uniqueId());
+        final int maxSize = ClientVersion.getMaxSizeForVersion(version);
+        final boolean forceSend = getConfig().node("Server", "force-invalid-size").getBoolean();
+        final List<ResourcePack> toSend = new ArrayList<>(packs.size());
         for (ResourcePack pack : packs) {
             plugin.log("Sending pack " + pack.getUUID() + " to player " + player.name());
-            final int version = ProtocolUtil.getProtocolVersion(player.uniqueId());
-            final int maxSize = ClientVersion.getMaxSizeForVersion(version);
-            final boolean forceSend = getConfig().node("Server", "force-invalid-size").getBoolean();
             if (!forceSend && pack.getSize() > maxSize) {
                 if (plugin.debug()) plugin.getLogger().info("Not sending pack to {} because of excessive size for version {} ({}MB, {}MB).", player.name(), version, pack.getSize(), maxSize);
                 continue;
             }
 
-            plugin.getScheduler().executeOnMain(() -> this.runSetPackTask(player, pack, version));
+            toSend.add(pack);
         }
+
+        if (toSend.isEmpty()) return;
+
+        // One task for all packs, so they reach the client in config order (see SpongeResourcePack#sendInOrder)
+        plugin.getScheduler().executeOnMain(() -> this.runSetPackTask(player, toSend, version));
     }
 
     @Listener
@@ -326,13 +334,13 @@ public class ResourcePackListener {
         }
     }
 
-    private void runSetPackTask(ServerPlayer player, ResourcePack pack, int version) {
+    private void runSetPackTask(ServerPlayer player, List<ResourcePack> packs, int version) {
         final UUID uuid = player.uniqueId();
         AtomicReference<PlatformScheduler.ForcePackTask> task = new AtomicReference<>();
         Runnable packTask = () -> {
             if (plugin.isWaiting(uuid)) {
-                plugin.log("Sent resource pack to player");
-                pack.setResourcePack(uuid);
+                plugin.log("Sent resource pack(s) to player");
+                SpongeResourcePack.sendInOrder(plugin, uuid, packs);
             }
 
             boolean sendTitle = plugin.getConfig().node("send-loading-title").getBoolean();
