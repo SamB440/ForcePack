@@ -10,7 +10,7 @@ plugins {
 }
 
 sponge {
-    apiVersion("18.0.0-SNAPSHOT")
+    apiVersion("22.0.0-SNAPSHOT")
     loader {
         name(PluginLoaders.JAVA_PLAIN)
         version("1.0.0-SNAPSHOT")
@@ -34,21 +34,17 @@ sponge {
     }
 }
 
+// SpongeAPI 22 and cloud-sponge for 26.4.1 both require Java 25.
+java {
+    toolchain.languageVersion.set(JavaLanguageVersion.of(25))
+}
+
 repositories {
     repositories {
         mavenLocal()
         maven("https://repo.convallyria.com/releases")
         maven("https://repo.convallyria.com/snapshots")
         maven("https://repo.empirewar.org/snapshots")
-        maven {
-            name = "grimacSnapshots"
-            url = uri("https://repo.grim.ac/snapshots")
-            content {
-                includeGroup("com.github.retrooper")
-                includeGroup("ac.grim.grimac")
-                includeGroup("ac.grim.packetevents")
-            }
-        }
         maven("https://repo.codemc.io/repository/maven-snapshots/")
         maven("https://repo.viaversion.com")
     }
@@ -57,10 +53,10 @@ repositories {
 configurations {
     all {
         resolutionStrategy {
-            force("net.kyori:adventure-api:4.25.0")
-            force("net.kyori:adventure-bom:4.25.0")
-            force("net.kyori:adventure-nbt:4.25.0")
-            force("net.kyori:examination:4.25.0")
+            force("net.kyori:adventure-api:4.26.1")
+            force("net.kyori:adventure-bom:4.26.1")
+            force("net.kyori:adventure-nbt:4.26.1")
+            force("net.kyori:examination:4.26.1")
         }
     }
 }
@@ -70,16 +66,16 @@ val adventureApiNbt by configurations.creating
 dependencies {
     implementation(project(":api"))
     implementation(project(":webserver", "shadow"))
-    implementation("com.github.retrooper:packetevents-sponge:2.13.1+4d40422-SNAPSHOT")
+    implementation("com.github.retrooper:packetevents-sponge:2.15.2-SNAPSHOT")
     implementation("org.bstats:bstats-sponge:3.0.2")
-    implementation("org.incendo:cloud-sponge:2.0.0-SNAPSHOT") {
+    implementation("org.incendo:cloud-sponge:2.1.0-mc26.4.1-SNAPSHOT") {
         exclude("org.checkerframework")
         exclude("io.leangen.geantyref")
     }
 
     // We won't shade the entirety of adventure-api, only two specific classes we need.
     // BECAUSE SOMEONE AT ADVENTURE DECIDED PUTTING THE NBT PACKAGE IN API WAS A GOOD IDEA
-    adventureApiNbt("net.kyori:adventure-api:4.25.0")
+    adventureApiNbt("net.kyori:adventure-api:4.26.1")
 
     compileOnly("io.netty:netty-all:4.1.105.Final")
     compileOnly("com.google.guava:guava:33.4.0-jre")
@@ -87,6 +83,10 @@ dependencies {
 }
 
 tasks {
+    compileJava {
+        options.release.set(25)
+    }
+
     shadowJar {
         minimize {
             exclude(project(":webserver"))
@@ -122,6 +122,6 @@ tasks {
 modrinth {
     uploadFile.set(tasks.shadowJar)
     versionName.set(versionName.get() + " - Sponge")
-    gameVersions.addAll("1.21.8", "1.21.9", "1.21.10", "1.21.11", "26.1", "26.1.1", "26.1.2", "26.2") // Must be an array, even with only one version
+    gameVersions.addAll("26.4.1") // Must be an array, even with only one version
     loaders.addAll("sponge") // Must also be an array - no need to specify this if you're using Loom or ForgeGradle
 }

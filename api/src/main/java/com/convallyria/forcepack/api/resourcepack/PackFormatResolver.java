@@ -6,6 +6,7 @@ public final class PackFormatResolver {
 
     public static double getPackFormat(int protocol) {
         switch (protocol) {
+            case 779: // 26.4.1
             case 778: // 26.4
                 return 104;
             case 777: // 26.3
