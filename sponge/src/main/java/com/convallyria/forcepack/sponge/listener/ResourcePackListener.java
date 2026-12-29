@@ -320,7 +320,14 @@ public class ResourcePackListener {
             toSend.add(pack);
         }
 
-        if (toSend.isEmpty()) return;
+        if (toSend.isEmpty()) {
+            // Nothing to wait for, they were added at auth
+            plugin.removeFromWaiting(player.uniqueId());
+            return;
+        }
+
+        // Track what we are sending, otherwise the player's responses are ignored and they are never removed from waiting
+        plugin.addToWaiting(player.uniqueId(), Set.copyOf(toSend));
 
         // One task for all packs, so the first configured pack ends up on top (see SpongeResourcePack#sendInOrder)
         plugin.getScheduler().executeOnMain(() -> this.runSetPackTask(player, toSend, version));
