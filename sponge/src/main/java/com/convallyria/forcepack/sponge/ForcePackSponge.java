@@ -411,9 +411,13 @@ public class ForcePackSponge implements ForcePackPlatform {
         PacketEvents.getAPI().getEventManager().registerListeners(new PacketListener(this));
     }
 
+    private Commands commands;
+
     @Listener
     private void onRegisterCommands(final RegisterCommandEvent<Command.Parameterized> event) {
-        new Commands(this, event.registryHolder());
+        // Also fired by /reload, where Cloud registers the existing commands again by itself and refuses a second manager
+        if (this.commands != null) return;
+        this.commands = new Commands(this, event.registryHolder());
     }
 
     private ConfigurationNode rootNode;
